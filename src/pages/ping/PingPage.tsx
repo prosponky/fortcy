@@ -1,371 +1,122 @@
-import {
-  Globe2,
-  Radio,
-  Trophy,
-} from "lucide-react";
 import { useEffect, useState } from "react";
-
+import { Check, Radio, Trophy } from "lucide-react";
 import PageHeader from "../../components/PageHeader";
-import PrimaryButton from "../../components/PrimaryButton";
-import { fortnitePingRegions } from "../../services/PingService";
+import RegionFlags from "../../components/RegionFlags";
+import { fortnitePingRegions, fortniteSubregions, subregionsFor } from "../../services/PingService";
 import { usePingStore } from "../../stores/pingStore";
 import { services } from "../../services";
+import { useResultsStore } from "../../stores/resultsStore";
+import { usePreferenceStore } from "../../stores/preferenceStore";
+import { recommendServer, type ServerRecommendation } from "../../services/ServerRecommendation";
+import "./PingPage.css";
 
 function PingPage() {
-  const {
-    isTesting,
-    hasTested,
-    values,
-    testAllRegions,
-  } = usePingStore();
-
-  const [hoveredRegion, setHoveredRegion] =
-    useState<string | null>(null);
-
-  const [bestRegionHovered, setBestRegionHovered] =
-    useState(false);
-  const [matchRecommendation, setMatchRecommendation] = useState<{ games: number; region: string; ping: number } | null>(null);
-
+  const { isTesting, hasTested, values, subregionValues, testedAt, error, testAllRegions } = usePingStore();
+  const [selected, setSelected] = useState("north-america");
+  const [selectedSubregion, setSelectedSubregion] = useState<string | null>(null);
+  const { preference, isSaving, savedLocally, error: preferenceError, loadPreference, savePreference } = usePreferenceStore();
+  useEffect(() => { void loadPreference(); }, [loadPreference]);
+  const [recommendation, setRecommendation] = useState<ServerRecommendation | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const latestResult = useResultsStore(state => state.latestResult);
   useEffect(() => {
-    void services.storage.getBenchmarks().then((benchmarks) => {
-      const samples = benchmarks.map(({ result }) => ({
-        region: result.serverLocation ?? result.matchRegion,
-        ping: result.metrics.gameServerPingMs ?? result.metrics.averagePingMs,
-      })).filter((sample): sample is { region: string; ping: number } => Boolean(sample.region) && sample.ping != null);
-      if (samples.length < 2) return;
-      const grouped = new Map<string, number[]>();
-      samples.forEach(({ region, ping }) => grouped.set(region, [...(grouped.get(region) ?? []), ping]));
-      const recommendation = [...grouped.entries()].map(([region, pings]) => ({ region, ping: Math.round(pings.reduce((sum, value) => sum + value, 0) / pings.length), games: pings.length })).sort((a, b) => a.ping - b.ping)[0];
-      if (recommendation) setMatchRecommendation(recommendation);
-    }).catch(() => undefined);
-  }, []);
+    let cancelled = false;
+    void services.storage.getBenchmarks().then(records => {
+      if (!cancelled) { setRecommendation(recommendServer(records)); setHistoryError(null); }
+    }).catch(() => { if (!cancelled) { setRecommendation(null); setHistoryError("Couldn't read match history."); } });
+    return () => { cancelled = true; };
+  }, [latestResult]);
+  const responding = values.map((ping, index) => ({ ping, index })).filter(item => item.ping !== null);
+  const best = hasTested ? responding.sort((a, b) => a.ping! - b.ping!)[0] : undefined;
+  const selectedRegion = fortnitePingRegions.find(region => region.id === selected)!;
+  const subregions = subregionsFor(selected);
+  const candidates = subregions.filter(subregion => subregionValues[subregion.id] !== null && subregionValues[subregion.id] !== undefined);
+  const preferred = hasTested ? candidates.sort((a, b) => subregionValues[a.id]! - subregionValues[b.id]!)[0] : undefined;
+  const chosen = subregions.find(subregion => subregion.id === selectedSubregion) ?? preferred;
+  const latency = (value: number | null | undefined) => isTesting ? "..." : value === null || value === undefined ? "--" : `${value} ms`;
+  const localName = preference?.subregionCode ? fortniteSubregions.find(s => s.host === `ping-${preference.subregionCode.toLowerCase()}.ds.on.epicgames.com`)?.name ?? preference.subregionCode : "Auto";
 
-  let bestRegionIndex = -1;
-  let bestLatency: number | null = null;
-
-  if (hasTested) {
-    values.forEach((latency, index) => {
-      if (
-        latency !== null &&
-        (
-          bestLatency === null ||
-          latency < bestLatency
-        )
-      ) {
-        bestLatency = latency;
-        bestRegionIndex = index;
-      }
-    });
-  }
-
-  const bestRegion =
-    bestRegionIndex >= 0
-      ? fortnitePingRegions[bestRegionIndex]
-      : null;
-
-  return (
-    <>
-      <PageHeader
-        title="Ping"
-        subtitle="Fortnite Region Latency"
-      />
-
-      <div
-        style={{
-          width: "100%",
-          maxWidth: "700px",
-          marginTop: "26px",
-        }}
-      >
-        <PrimaryButton
-          label={
-            isTesting
-              ? "TESTING..."
-              : "TEST REGIONS"
-          }
-          onClick={() => {
-            void testAllRegions();
-          }}
-          icon={Radio}
-          disabled={isTesting}
-        />
-
-        <div
-          style={{
-            marginTop: "20px",
-            display: "grid",
-            gridTemplateColumns:
-              "repeat(2, minmax(0, 1fr))",
-            gap: "8px",
-          }}
-        >
-          {fortnitePingRegions.map(
-            (item, index) => {
-              const isHovered =
-                hoveredRegion === item.id;
-
-              const latency =
-                values[index] ?? null;
-
-              const hasLatency =
-                latency !== null;
-
-              return (
-                <div
-                  key={item.id}
-                  onMouseEnter={() =>
-                    setHoveredRegion(item.id)
-                  }
-                  onMouseLeave={() =>
-                    setHoveredRegion(null)
-                  }
-                  style={{
-                    height: "66px",
-                    padding: "9px 13px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent:
-                      "space-between",
-                    background: isHovered
-                      ? "linear-gradient(145deg, rgba(13,29,54,0.98), rgba(6,13,25,0.99))"
-                      : "linear-gradient(145deg, rgba(11,24,45,0.96), rgba(5,11,22,0.98))",
-                    border: isHovered
-                      ? "1px solid rgba(0,229,255,0.22)"
-                      : "1px solid rgba(42,73,128,0.42)",
-                    borderRadius: "9px",
-                    boxShadow: isHovered
-                      ? "0 0 20px rgba(0,229,255,0.05)"
-                      : "none",
-                    transform: isHovered
-                      ? "translateY(-1px)"
-                      : "translateY(0)",
-                    transition:
-                      "background 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease",
-                  }}
-                >
-                  <div>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "7px",
-                        color: "#ffffff",
-                        fontSize: "12px",
-                        fontWeight: 700,
-                      }}
-                    >
-                      <Globe2
-                        size={13}
-                        color="#00e5ff"
-                      />
-
-                      {item.name}
-                    </div>
-
-                    <div
-                      style={{
-                        marginTop: "4px",
-                        marginLeft: "20px",
-                        color: isHovered
-                          ? "#7284a3"
-                          : "#637491",
-                        fontSize: "7px",
-                        fontWeight: 600,
-                        letterSpacing: "0.6px",
-                        textTransform:
-                          "uppercase",
-                        transition:
-                          "color 150ms ease",
-                      }}
-                    >
-                      {item.location}
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      minWidth: "54px",
-                      display: "flex",
-                      alignItems: "baseline",
-                      justifyContent:
-                        "flex-end",
-                      gap: "4px",
-                    }}
-                  >
-                    <span
-                      style={{
-                        color:
-                          hasTested &&
-                          hasLatency
-                            ? "#00e5ff"
-                            : "#ffffff",
-                        fontSize: "19px",
-                        fontWeight: 750,
-                        textShadow:
-                          hasTested &&
-                          hasLatency
-                            ? "0 0 12px rgba(0,229,255,0.2)"
-                            : "none",
-                      }}
-                    >
-                      {isTesting
-                        ? "..."
-                        : hasTested
-                          ? hasLatency
-                            ? latency
-                            : "--"
-                          : "--"}
-                    </span>
-
-                    {hasTested &&
-                      hasLatency && (
-                        <span
-                          style={{
-                            color: "#72809b",
-                            fontSize: "8px",
-                            fontWeight: 600,
-                          }}
-                        >
-                          ms
-                        </span>
-                      )}
-                  </div>
-                </div>
-              );
-            },
-          )}
-
-          <div
-            onMouseEnter={() =>
-              setBestRegionHovered(true)
-            }
-            onMouseLeave={() =>
-              setBestRegionHovered(false)
-            }
-            style={{
-              height: "66px",
-              padding: "9px 13px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              background: bestRegionHovered
-                ? "linear-gradient(145deg, rgba(9,42,31,0.98), rgba(5,18,17,0.99))"
-                : "linear-gradient(145deg, rgba(7,34,27,0.96), rgba(5,15,18,0.98))",
-              border: bestRegionHovered
-                ? "1px solid rgba(56,229,77,0.72)"
-                : "1px solid rgba(56,229,77,0.48)",
-              borderRadius: "9px",
-              boxShadow: bestRegionHovered
-                ? "0 0 26px rgba(56,229,77,0.18), inset 0 0 18px rgba(56,229,77,0.04)"
-                : "0 0 18px rgba(56,229,77,0.10)",
-              transform: bestRegionHovered
-                ? "translateY(-1px)"
-                : "translateY(0)",
-              transition:
-                "background 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease",
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "7px",
-                  color: "#ffffff",
-                  fontSize: "12px",
-                  fontWeight: 750,
-                }}
-              >
-                <Trophy
-                  size={13}
-                  color="#38e54d"
-                />
-
-                BEST REGION
-              </div>
-
-              <div
-                style={{
-                  marginTop: "4px",
-                  marginLeft: "20px",
-                  color: bestRegion
-                    ? "#38e54d"
-                    : "#70827b",
-                  fontSize: "7px",
-                  fontWeight: 700,
-                  letterSpacing: "0.6px",
-                  textTransform: "uppercase",
-                  textShadow: bestRegion
-                    ? "0 0 10px rgba(56,229,77,0.18)"
-                    : "none",
-                }}
-              >
-                {isTesting
-                  ? "Calculating..."
-                  : bestRegion
-                    ? bestRegion.name
-                    : "Run Test"}
-              </div>
-            </div>
-
-            <div
-              style={{
-                minWidth: "54px",
-                display: "flex",
-                alignItems: "baseline",
-                justifyContent: "flex-end",
-                gap: "4px",
-              }}
-            >
-              <span
-                style={{
-                  color: bestLatency !== null
-                    ? "#38e54d"
-                    : "#ffffff",
-                  fontSize: "19px",
-                  fontWeight: 800,
-                  textShadow:
-                    bestLatency !== null
-                      ? "0 0 14px rgba(56,229,77,0.34)"
-                      : "none",
-                }}
-              >
-                {isTesting
-                  ? "..."
-                  : bestLatency !== null
-                    ? bestLatency
-                    : "--"}
-              </span>
-
-              {bestLatency !== null &&
-                !isTesting && (
-                  <span
-                    style={{
-                      color: "#7fa98a",
-                      fontSize: "8px",
-                      fontWeight: 600,
-                    }}
-                  >
-                    ms
-                  </span>
-                )}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ marginTop: "12px", padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", background: "linear-gradient(145deg, rgba(10,27,43,.98), rgba(5,13,25,.99))", border: "1px solid rgba(0,229,255,.3)", borderRadius: "9px" }}>
-          <div>
-            <div style={{ color: "#00e5ff", fontSize: "10px", fontWeight: 900, letterSpacing: ".7px" }}>MATCH SERVER RECOMMENDATION</div>
-            <div style={{ marginTop: "5px", color: "#91a3bf", fontSize: "9px" }}>{matchRecommendation ? `Based on ${matchRecommendation.games} completed game${matchRecommendation.games === 1 ? "" : "s"}.` : "Complete at least 2 tracked games to compare real server performance."}</div>
-          </div>
-          <div style={{ textAlign: "right" }}>
-            <div style={{ color: matchRecommendation ? "#38e54d" : "#71829d", fontSize: "12px", fontWeight: 900 }}>{matchRecommendation?.region ?? "Waiting for games"}</div>
-            {matchRecommendation && <div style={{ marginTop: "3px", color: "#fff", fontSize: "11px", fontWeight: 800 }}>{matchRecommendation.ping} ms average</div>}
-          </div>
-        </div>
+  return <div className="ping-page">
+    <header className="ping-page-header">
+      <PageHeader title="Ping" subtitle="Find the fastest location in each region" />
+      <div className="ping-test-controls">
+        <button type="button" className="ping-test-button" disabled={isTesting} onClick={() => void testAllRegions()}>
+          <Radio size={15} aria-hidden="true" /> {isTesting ? "TESTING..." : "TEST SERVERS"}
+        </button>
+        <span className="ping-catalog-date">{fortniteSubregions.length} locations · {fortnitePingRegions.length} regions</span>
       </div>
-    </>
-  );
-}
+    </header>
 
+    <div className="ping-comparison">
+      <section className="ping-regions" aria-label="Region selection">
+        <div className="ping-section-caption"><span>REGIONS</span><span>BEST PING</span></div>
+        <div className="ping-region-list">
+          {fortnitePingRegions.map((region, index) => <button key={region.id} type="button"
+            className={`ping-region-button${selected === region.id ? " is-selected" : ""}`}
+            aria-pressed={selected === region.id} onClick={() => { if (region.id !== selected) { setSelected(region.id); setSelectedSubregion(null); } }}>
+            <RegionFlags regionId={region.id} />
+            <span className="ping-region-label"><strong>{region.name}</strong><small>{region.location}</small></span>
+            <strong className="ping-region-latency">{latency(values[index])}</strong>
+          </button>)}
+        </div>
+        <div className="ping-lowest-region" aria-live="polite">
+          <Trophy size={17} aria-hidden="true" />
+          <div><span>LOWEST PING</span><strong>{isTesting ? "Comparing..." : best ? `${fortnitePingRegions[best.index].name} · ${best.ping} ms` : hasTested ? "No replies" : "Run a server test"}</strong></div>
+        </div>
+      </section>
+
+      <section className="ping-subregions" aria-label="Subregion results" aria-busy={isTesting}>
+        <header className="ping-subregion-header">
+          <div><h2>{selectedRegion.name}</h2><span>{isTesting ? "Testing your connection..." : testedAt ? `Tested ${new Date(testedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Choose a location or test all servers"}</span></div>
+          <span className="ping-count">{subregions.length} {subregions.length === 1 ? "location" : "locations"}</span>
+        </header>
+        <div className="ping-subregion-list">
+          {subregions.map(subregion => <button key={subregion.id} type="button"
+            className={`ping-subregion-row${preferred?.id === subregion.id ? " is-lowest" : ""}${chosen?.id === subregion.id ? " is-chosen" : ""}`}
+            aria-pressed={chosen?.id === subregion.id} disabled={isSaving}
+            onClick={() => setSelectedSubregion(subregion.id)}>
+            <span className="ping-subregion-name"><span className="ping-choice-indicator" aria-hidden="true">{chosen?.id === subregion.id && <Check size={10} />}</span>{subregion.name}</span>
+            <span className="ping-subregion-reading">
+              {preferred?.id === subregion.id && <span className="ping-lowest-label">RECOMMENDED</span>}
+              <strong>{latency(subregionValues[subregion.id])}</strong>
+            </span>
+          </button>)}
+        </div>
+        <footer className="ping-subregion-footer">
+          <div className={`ping-test-note${error ? " is-error" : ""}`} role={error ? "alert" : undefined}>
+            {error ?? "Each region shows its lowest test ping. In-game ping may differ. -- means no reply."}
+          </div>
+          <div className="ping-preference-action">
+            <div className="ping-preference-copy">
+              <strong>{chosen ? `Selected: ${chosen.name}` : "Select a location to set as default"} · {isTesting ? "Comparing..." : preferred ? `Recommended: ${preferred.name}` : hasTested ? "No replies here" : "Test to get a recommendation"}</strong>
+              <span className={`ping-preference-message${preferenceError ? " is-error" : savedLocally ? " is-saved" : ""}`}
+                role={preferenceError ? "alert" : "status"} title={preferenceError ?? preference?.profilePath}>
+                {isSaving ? "Saving local profile..." : preferenceError ?? (savedLocally ? `Saved locally: ${localName}` : preference ? `Local profile: ${localName} · Close Fortnite to change` : "Reading local profile...")}
+              </span>
+              <small>Cloud may replace this preference. Match location can vary.</small>
+            </div>
+            <button type="button" className="ping-default-button" disabled={isSaving || isTesting || !chosen}
+              aria-label={chosen ? `Set ${chosen.name} as default` : "Set as default"}
+              onClick={() => { if (chosen) void savePreference(chosen.id); }}>
+              {isSaving ? "Saving..." : "Set as default"}
+            </button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <section className="ping-match-summary" aria-label="Match server comparison">
+      <div className="ping-match-copy">
+        <h2>{recommendation && recommendation.comparedServers < 2 ? "RECENT MATCH SERVER" : "YOUR MATCH SERVER COMPARISON"}</h2>
+        <p>{recommendation ? `${recommendation.games} matches here · ${recommendation.comparedServers === 1 ? "One location recorded" : recommendation.comparedServers + " locations compared"}` :
+          historyError ?? "Play two matches per location to compare ping."}</p>
+        <small>Last 30 days · Locations are estimates based on the match server’s IP.</small>
+      </div>
+      <div className={`ping-match-result${recommendation ? " is-ready" : ""}`}>
+        <strong>{recommendation?.region ?? "Waiting for games"}</strong>
+        <span>{recommendation ? `${recommendation.ping} ms average` : "Updates after your matches"}</span>
+      </div>
+    </section>
+  </div>;
+}
 export default PingPage;

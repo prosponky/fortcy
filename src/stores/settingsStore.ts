@@ -1,130 +1,57 @@
 import { create } from "zustand";
 import { services } from "../services";
-
+import type { SettingsBackupInfo } from "../types/services";
 interface SettingsStore {
-  lastBackup: string;
-  status: string;
-  isBusy: boolean;
-
-  createBackup: () => Promise<void>;
-  restoreBackup: () => Promise<void>;
-  exportSettings: () => Promise<void>;
-  importSettings: () => Promise<void>;
-  applyPerformanceSettings: () => Promise<void>;
-  openBackupFolder: () => Promise<void>;
-
-  resetSettingsState: () => void;
+  lastBackup: string; backupPath: string; hasBackup: boolean;
+  status: string; error: string | null; isBusy: boolean;
+  loadBackupInfo: () => Promise<void>;
+  createBackup: () => Promise<void>; restoreBackup: () => Promise<void>;
+  importSettings: () => Promise<void>; applyPerformanceSettings: () => Promise<void>;
+  openBackupFolder: () => Promise<void>; resetSettingsState: () => void;
 }
-
-const initialState = {
-  lastBackup: "No backup yet",
-  status: "Ready",
-  isBusy: false,
-};
-
-export const useSettingsStore = create<SettingsStore>((set) => ({
-  ...initialState,
-
-  createBackup: async () => {
-    set({
-      status: "Creating backup...",
-      isBusy: true,
-    });
-
-    try {
-      await services.settingsBackup.createBackup();
-
-      set({
-        status: "Backup complete",
-        lastBackup: "Today · Just now",
-        isBusy: false,
-      });
-    } catch {
-      set({
-        status: "Backup failed",
-        isBusy: false,
-      });
-    }
-  },
-
-  restoreBackup: async () => {
-    set({
-      status: "Restoring backup...",
-      isBusy: true,
-    });
-
-    try {
-      await services.settingsBackup.restoreBackup();
-
-      set({
-        status: "Restore complete",
-        isBusy: false,
-      });
-    } catch {
-      set({
-        status: "Restore failed",
-        isBusy: false,
-      });
-    }
-  },
-
-  exportSettings: async () => {
-    set({
-      status: "Exporting settings...",
-      isBusy: true,
-    });
-
-    try {
-      await services.settingsBackup.exportSettings();
-
-      set({
-        status: "Export complete",
-        isBusy: false,
-      });
-    } catch {
-      set({
-        status: "Export failed",
-        isBusy: false,
-      });
-    }
-  },
-
-  importSettings: async () => {
-    set({
-      status: "Importing settings...",
-      isBusy: true,
-    });
-
-    try {
-      const imported = await services.settingsBackup.importSettings();
-
-      set({
-        status: imported ? "Import complete" : "Nothing imported",
-        isBusy: false,
-      });
-    } catch {
-      set({
-        status: "Import failed",
-        isBusy: false,
-      });
-    }
-  },
-
-  applyPerformanceSettings: async () => {
-    set({ status: "Applying performance settings...", isBusy: true });
-    try {
-      await services.settingsBackup.applyPerformanceSettings();
-      set({ status: "Performance settings applied", isBusy: false, lastBackup: "Today · Just now" });
-    } catch {
-      set({ status: "Performance settings failed", isBusy: false });
-    }
-  },
-
-  openBackupFolder: async () => {
-    await services.settingsBackup.openBackupFolder();
-  },
-
-  resetSettingsState: () => {
-    set(initialState);
-  },
-}));
+const initialState = { lastBackup: "No backup yet", backupPath: "", hasBackup: false, status: "Ready", error: null, isBusy: false };
+const backupState = (info: SettingsBackupInfo) => ({
+  hasBackup: info.exists, backupPath: info.backupPath ?? "",
+  lastBackup: info.exists && info.createdAt ? new Date(info.createdAt).toLocaleString() : "No backup yet",
+});
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+export const useSettingsStore = create<SettingsStore>((set, get) => {
+  let revision = 0;
+  const run = async (busy: string, action: () => Promise<string>) => {
+    if (get().isBusy) return;
+    ++revision;
+    set({ isBusy: true, status: busy, error: null });
+    try { set({ status: await action() }); }
+    catch (error) { set({ status: "Action failed", error: message(error) }); }
+    finally { set({ isBusy: false }); }
+  };
+  return {
+    ...initialState,
+    loadBackupInfo: async () => {
+      if (get().isBusy) return;
+      const current = ++revision;
+      try {
+        const info = await services.settingsBackup.getBackupInfo();
+        if (revision === current) set({ ...backupState(info), error: null });
+      } catch (error) {
+        if (revision === current) set({ error: message(error) });
+      }
+    },
+    createBackup: () => run("Saving settings...", async () => {
+      set(backupState(await services.settingsBackup.createBackup())); return "Backup complete";
+    }),
+    restoreBackup: () => run("Restoring settings...", async () => {
+      await services.settingsBackup.restoreBackup(); return "Restore complete";
+    }),
+    importSettings: () => run("Choosing settings...", async () => {
+      return await services.settingsBackup.importSettings() ? "Import complete" : "Nothing imported";
+    }),
+    applyPerformanceSettings: () => run("Applying performance settings...", async () => {
+      set(backupState(await services.settingsBackup.applyPerformanceSettings())); return "Performance settings applied";
+    }),
+    openBackupFolder: () => run("Opening backup folder...", async () => {
+      await services.settingsBackup.openBackupFolder(); return "Backup folder opened";
+    }),
+    resetSettingsState: () => { if (!get().isBusy) { ++revision; set(initialState); } },
+  };
+});

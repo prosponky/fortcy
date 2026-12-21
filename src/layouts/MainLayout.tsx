@@ -2,6 +2,7 @@ import {
   Route,
   Routes,
   Navigate,
+  useLocation,
 } from "react-router-dom";
 
 import Sidebar from "../components/Sidebar";
@@ -10,7 +11,8 @@ import FortniteSettingsPage from "../pages/fortniteSettings/FortniteSettingsPage
 import PingPage from "../pages/ping/PingPage";
 import ResultsPage from "../pages/results/ResultsPage";
 
-function MainLayout() {
+function MainLayout({ onCheckUpdates, isCheckingUpdates }: { onCheckUpdates: () => void; isCheckingUpdates: boolean }) {
+  const isPingPage = useLocation().pathname === "/ping";
   return (
     <div
       style={{
@@ -24,16 +26,22 @@ function MainLayout() {
         fontFamily: '"Segoe UI", Arial, sans-serif',
       }}
     >
-      <Sidebar />
+      <Sidebar onCheckUpdates={onCheckUpdates} isCheckingUpdates={isCheckingUpdates} />
 
       <main
         style={{
           height: "100%",
           padding: "30px 34px",
-          overflow: "hidden",
+          minWidth: 0,
+          minHeight: 0,
+          overflowY: isPingPage ? "hidden" : "auto",
+          overflowX: "hidden",
+          scrollbarColor: "#24334d #050b16",
+          scrollbarWidth: "thin",
         }}
       >
         <Routes>
+          <Route path="*" element={<Navigate to="/benchmark" replace />} />
           <Route path="/" element={<Navigate to="/benchmark" replace />} />
 
           <Route

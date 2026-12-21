@@ -11,6 +11,16 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+*.key
+*.pfx
+*.p12
+coverage/
+.audit-tools/
+release-assets/
+src-tauri/binaries/*-build/
 
 # Generated native/.NET build output
 src-tauri/binaries/*.exe

@@ -5,6 +5,10 @@ on:
     tags:
       - "v*"
 
+concurrency:
+  group: fortcy-release
+  cancel-in-progress: false
+
 jobs:
   release:
     permissions:
@@ -12,33 +16,72 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build native monitoring sidecars
-        shell: pwsh
-        run: |
-          dotnet publish tools/FortcyHardwareMonitor/FortcyHardwareMonitor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o src-tauri/binaries/hardware-build
-          dotnet publish tools/FortcyInputMonitor/FortcyInputMonitor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o src-tauri/binaries/input-build
-          Copy-Item src-tauri/binaries/hardware-build/FortcyHardwareMonitor.exe src-tauri/binaries/FortcyHardwareMonitor-x86_64-pc-windows-msvc.exe
-          Copy-Item src-tauri/binaries/input-build/FortcyInputMonitor.exe src-tauri/binaries/FortcyInputMonitor-x86_64-pc-windows-msvc.exe
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Build signed Fortcy installers
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Fortcy ${{ github.ref_name }}
-          releaseBody: See the assets below for the Windows installers.
-          releaseDraft: false
-          prerelease: true
+          dotnet-version: '10.0.x'
+
+      - name: Run regression tests
+        run: npm test
+
+      - name: Verify release tag
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cnotin "v$version", "v$version-beta") { throw 'Tag and app versions differ' }
+
+      - name: Build monitoring helper
+        run: ./tools/build-monitor.ps1
+
+      - name: Test native code
+        run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib
+
+      - name: Build installers and signatures
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --ci
+
+      - name: Verify release packages
+        run: ./tools/prepare-release.ps1 -Tag $env:GITHUB_REF_NAME
+
+      - name: Publish verified installers and updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $assets = (Get-ChildItem -File release-assets).FullName
+          $notes = (Get-Content -Raw release-assets/latest.json | ConvertFrom-Json).notes
+          gh release create $tag --verify-tag --prerelease --title "Fortcy $tag" --notes $notes @assets
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to publish release' }
+
+          # GitHub's latest-release route skips prereleases.
+          $path = "repos/$env:GITHUB_REPOSITORY/contents/updates/latest.json"
+          $manifest = Get-Content -Raw release-assets/latest.json
+          $request = @{
+            message = "Publish Fortcy $tag updater manifest"
+            branch = 'main'
+            content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($manifest))
+          }
+          $existing = gh api "${path}?ref=main" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $previous = $existing | ConvertFrom-Json
+            $previousManifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($previous.content)) | ConvertFrom-Json
+            if ([version]$previousManifest.version -gt [version]($manifest | ConvertFrom-Json).version) { throw 'Refusing to publish an older version' }
+            $request.sha = $previous.sha
+          }
+          $request | ConvertTo-Json -Compress | gh api --method PUT $path --input - --silent
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to publish updater manifest' }
