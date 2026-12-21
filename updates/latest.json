@@ -1,0 +1,11 @@
+{
+  "version": "0.1.3",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaFkra3NUMEI4cVpQcnY0a0ZpdVI1OXBDRHdjdTVDSUI4eGFHejFKTENsVXNkVGFDTkpkUy9nbHd6cDFjUDcxeXNNZDFDaFZwcHJRaW1VRkhyNE5KaTUySmVBZTYycFFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODcxODEzCWZpbGU6Rm9ydGN5XzAuMS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMwo1c0NlV3BZNmt6ZUgzVUNDR2QydDNsQmc1dmVzQ3FkdlFmZ21KZUtMbC9rdUVEc0dob2owVERhTWlJVjVFUjJ1R2o1VUt2RlljWERSZnoyaHZseVFBUT09Cg==",
+      "url": "https://github.com/prosponky/fortcy/releases/download/v0.1.3-beta/Fortcy_0.1.3_x64-setup.exe"
+    }
+  },
+  "notes": "**Windows x64** · Download the **Fortcy_0.1.3_x64-setup.exe** installer below. If you use an earlier beta, install this version manually once to enable future update checks.\r\n\r\n- Test 16 Fortnite locations across six regions. Choose a location and keep the fastest reply highlighted. Saving a local preference requires a compatible profile. Epic controls matchmaking.\r\n- Review two recent matches side by side. Fortcy separates matches, retries failed saves and shows when a reading is unavailable.\r\n- Save and restore Fortnite settings, import INI files and apply the performance preset. Cancelling the file picker leaves your settings alone.\r\n- A single monitoring helper reduces the space needed on disk.\r\n\r\nFortcy verifies in-app updates using its own signing key. Windows may still display **Unknown publisher** because these installers lack an Authenticode certificate.",
+  "pub_date": "2026-12-21T16:51:25Z"
+}
